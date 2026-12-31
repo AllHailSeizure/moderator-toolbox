@@ -14,6 +14,28 @@ function containsLink(text: string): boolean {
   return /https?:\/\//.test(text);
 }
 
+/** The trigger may put a self post's own permalink in `url`; it is not hosted content. */
+function isOwnSelfPermalink(post: NonNullable<OnPostSubmitRequest['post']>): boolean {
+  if (
+    post.isSelf !== true ||
+    (post.crosspostParentId !== '' && post.crosspostParentId !== undefined) ||
+    typeof post.url !== 'string' ||
+    typeof post.permalink !== 'string'
+  ) return false;
+
+  // Only exempt matching canonical Reddit paths for this post ID. Other links,
+  // query strings, fragments and ambiguous or malformed metadata keep the old rule.
+  const absolutePath = (url: string): string | undefined =>
+    /^https?:\/\/(?:www\.)?reddit\.com(\/[^\s?#\\%]*)$/i.exec(url)?.[1];
+  const urlPath = absolutePath(post.url);
+  const permalinkPath = post.permalink.startsWith('/') ? post.permalink : absolutePath(post.permalink);
+  if (!urlPath || !permalinkPath) return false;
+  const match = /^\/r\/[a-z0-9_]+\/comments\/([a-z0-9]+)(?:\/[a-z0-9_-]+)?\/?$/i.exec(urlPath);
+  return match !== null &&
+    post.id === `t3_${match[1]}` &&
+    urlPath.replace(/\/$/, '') === permalinkPath.replace(/\/$/, '');
+}
+
 async function enforce(
   fullPost: Awaited<ReturnType<typeof reddit.getPostById>>,
   postId: PostId,
@@ -82,7 +104,7 @@ export async function run(event: OnPostSubmitRequest): Promise<void> {
 
   const postBody = post.selftext ?? '';
   const charCount = bodyLength(postBody);
-  const isLinkPost = !!post.url && post.url.startsWith('http');
+  const isLinkPost = !!post.url && post.url.startsWith('http') && !isOwnSelfPermalink(post);
   const hasLinkUrl = containsLink(postBody);
   const hasLinkContent = isLinkPost || hasLinkUrl;
 
