@@ -171,6 +171,105 @@ describe('length-moderator', () => {
     expect(world.actions).toEqual([]);
   });
 
+  test('does not count a plain self post’s own permalink toward the hosted rule', async ({
+    world, runner, configure, events,
+  }) => {
+    configure({ lengthModEnabled: true, lengthModMinHostedLength: 20 });
+    const post = world.seedPost({ id: 't3_self', title: 'Text', selftext: 'short', author: 'alice' });
+    const event = events.postSubmit(post.id);
+    expect(event.post).toMatchObject({ isSelf: true, url: expect.stringContaining('/comments/self/') });
+    await runner.trigger('post-submit', event);
+    expect(world.isRemoved(post.id)).toBe(false);
+    expect(world.actions).toEqual([]);
+  });
+
+  test('recognizes an own canonical permalink with a slug and optional trailing slash', async ({
+    world, runner, configure, events,
+  }) => {
+    configure({ lengthModEnabled: true, lengthModMinHostedLength: 20 });
+    const post = world.seedPost({ id: 't3_self', title: 'Text', selftext: 'short', author: 'alice' });
+    const event = events.postSubmit(post.id);
+    if (!event.post) throw new Error('fixture missing post');
+    event.post.url = 'https://reddit.com/r/testsub/comments/self/a_title';
+    event.post.permalink = '/r/testsub/comments/self/a_title/';
+    await runner.trigger('post-submit', event);
+    expect(world.isRemoved(post.id)).toBe(false);
+    expect(world.actions).toEqual([]);
+  });
+
+  test('the own-permalink exemption does not exempt a link in selftext', async ({
+    world, runner, configure,
+  }) => {
+    configure({
+      lengthModEnabled: true,
+      lengthModMinHostedLength: 20,
+      lengthModMinHostedComment: 'Add context to the link.',
+    });
+    const post = await runner.userPosts('alice', { title: 'Text', selftext: 'https://x.co' });
+    expect(world.isRemoved(post.id)).toBe(true);
+    expect(world.post(post.id)?.locked).toBe(true);
+    expect(world.commentsOn(post.id)[0]?.body).toContain('Add context to the link.');
+  });
+
+  test('keeps the hosted threshold strict, counting non-whitespace characters', async ({
+    world, runner, configure,
+  }) => {
+    configure({ lengthModEnabled: true, lengthModMinHostedLength: 20 });
+    const below = await runner.userPosts('alice', { title: 'Below', selftext: 'https://x.co abcdefg ' });
+    const equal = await runner.userPosts('alice', { title: 'Equal', selftext: 'https://x.co abcdefgh ' });
+    expect(world.isRemoved(below.id)).toBe(true);
+    expect(world.isRemoved(equal.id)).toBe(false);
+  });
+
+  test('does not exempt an actual external link post', async ({ world, runner, configure }) => {
+    configure({ lengthModEnabled: true, lengthModMinHostedLength: 20 });
+    const post = await runner.userPosts('alice', { title: 'Link', url: 'https://example.com/paper' });
+    expect(world.isRemoved(post.id)).toBe(true);
+  });
+
+  for (const [name, override] of [
+    ['non-self post', { isSelf: false }],
+    ['absent marker', { isSelf: undefined }],
+    ['malformed marker', { isSelf: 'true' }],
+    ['crosspost', { crosspostParentId: 't3_other' }],
+    ['malformed crosspost metadata', { crosspostParentId: false }],
+    ['absent permalink', { permalink: undefined }],
+    ['malformed permalink', { permalink: 123 }],
+    ['other Reddit post', { url: 'https://www.reddit.com/r/testsub/comments/other/' }],
+    ['short Reddit link', { url: 'https://redd.it/other' }],
+    ['lookalike domain', { url: 'https://www.reddit.com.evil.example/r/testsub/comments/self/' }],
+    ['query string', { url: 'https://www.reddit.com/r/testsub/comments/self/?ref=external' }],
+    ['encoded path', { url: 'https://www.reddit.com/r/testsub/comments/%73elf/' }],
+    ['mismatched permalink', { permalink: '/r/testsub/comments/other/' }],
+    ['matching but wrong post ID', { url: 'https://www.reddit.com/r/testsub/comments/other/', permalink: '/r/testsub/comments/other/' }],
+  ] as const) {
+    test(`still enforces the hosted minimum for ${name}`, async ({ world, runner, configure, events }) => {
+      configure({ lengthModEnabled: true, lengthModMinHostedLength: 20 });
+      const post = world.seedPost({ id: 't3_self', title: 'Text', selftext: 'short', author: 'alice' });
+      const event = events.postSubmit(post.id);
+      if (!event.post) throw new Error('fixture missing post');
+      Object.assign(event.post, override);
+      await runner.trigger('post-submit', event);
+      expect(world.isRemoved(post.id)).toBe(true);
+    });
+  }
+
+  test('the unhosted flair maximum still applies to a plain self post', async ({
+    world, runner, configure,
+  }) => {
+    configure({
+      lengthModEnabled: true,
+      lengthModFlairId: 'flair-1',
+      lengthModMaxUnhostedLength: 4,
+      lengthModMinHostedLength: 20,
+      lengthModMaxUnhostedComment: 'Too long.',
+      lengthModMinHostedComment: 'Add context.',
+    });
+    const post = await runner.userPosts('alice', { title: 'Text', selftext: 'short', flair: restricted });
+    expect(world.isRemoved(post.id)).toBe(true);
+    expect(world.commentsOn(post.id)[0]?.body).toContain('Too long.');
+  });
+
   test('enforces when the restricted flair is applied later', async ({
     world,
     runner,
