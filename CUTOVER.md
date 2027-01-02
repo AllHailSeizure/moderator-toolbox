@@ -9,7 +9,10 @@ The live subreddit still runs **moderator-toolbox 0.0.4** (published from Reddit
 
 ## Before you start
 
-- Copy global install configuration from the current **moderator-toolbox 0.0.4** install into each new app. Use each app's README for which fields to set and how to set them.
+- Have the global configuration available from the existing combined app. Set each new app's global settings in its own repo with [`npx devvit settings set <field>`](https://developers.reddit.com/docs/guides/tools/devvit_cli) at step 5; do not configure it early while the old features are still enabled.
+  - **Predatory Journal Watch:** `supabaseUrl` (the existing project URL) and `supabaseFunctionToken` (secret bearer for `resolve-doi`). When the function token is blank, the app uses `supabaseServiceKey` as a fallback for lookup. The service key is also used for optional remote log mirroring. Prefer the function token for lookup; configure the service key only if needed.
+  - **Define Bot:** `geminiApiKey` (secret Gemini key for resolving terms).
+  - Use the interactive settings command to enter secret values; never paste them into the runbook, repository, issue, or PR.
 - Supabase needs no schema change. Both new apps use the same project, existing PJW tables (`predatory_watchlist`, `doi_resolution`, `bot_logs`, and related lookup tables) and edge functions as today.
   - Redeploying `resolve-doi` and `sync-predatory-watchlist` from the PJW repo is optional. The code only changes the sync function's User-Agent to `predatory-journal-watch` and moves an import path.
 - Publish each new app from its repository using that repo's maintainer process, or from your machine.
@@ -18,7 +21,7 @@ The live subreddit still runs **moderator-toolbox 0.0.4** (published from Reddit
 
 1. **Publish predatory-journal-watch 1.0.0** from its repo.
 2. **Install it** on the subreddit. It stays silent until Supabase is configured: it skips content and does not mark it handled.
-3. **Publish define-bot 1.0.0** and **install it**. It stays silent until its global install configuration is complete (see the define-bot README).
+3. **Publish define-bot 1.0.0** and **install it**. It stays silent until its global `geminiApiKey` is configured.
 4. **In moderator-toolbox 0.0.4's subreddit settings, turn off:**
    - `predatoryWatchEnabled` ("Predatory Journal Watch — Enable")
    - `defineCommandEnabled` ("Define Command — Enable")
@@ -26,13 +29,15 @@ The live subreddit still runs **moderator-toolbox 0.0.4** (published from Reddit
    This prevents duplicate replies while both apps run.
 5. **Configure the new apps:**
    - **predatory-journal-watch:**
-     - Global: set fields with `devvit settings set` in the PJW repo per that project's README.
+     - Global: set `supabaseUrl` and `supabaseFunctionToken` (or the documented `supabaseServiceKey` fallback) in the PJW repo as described above.
      - Subreddit: copy `botSignature` and any non-default `predatoryWatchWarning`, `predatoryWatchAllowlist`, `predatoryWatchCheckComments` and `predatoryWatchMatchPublisherName` values from the toolbox install page.
    - **define-bot:**
-     - Global and subreddit settings per the define-bot README (copy non-default `botSignature`, `defineCommandCategory`, and `defineCommandSearchGrounding` from the toolbox install page where applicable).
+     - Global: set `geminiApiKey` in the define-bot repo as described above.
+     - Subreddit: copy non-default `botSignature`, `defineCommandCategory`, and `defineCommandSearchGrounding` from the toolbox install page where applicable.
    - Smoke test:
-     - Comment `u/define-bot !define [entropy]`. Users must now mention **u/define-bot**, not u/moderator-toolbox.
-     - Post a link to a domain on the watchlist.
+     - Comment `u/define-bot !define [entropy]`. Verify the excerpt reply comes from **u/define-bot**, not u/moderator-toolbox.
+     - Post a link to a domain on the watchlist (not in the allowlist). Verify the warning comes from the standalone app and there is no duplicate toolbox reply.
+     - Confirm both smoke tests succeed before proceeding to step 6. If either fails, use the rollback instructions below rather than upgrading the toolbox.
 6. **Publish the slimmed moderator-toolbox** from this repo. Bump the version first. The suggestion is **0.1.0**, because features were removed. Then upgrade the install. The extracted settings disappear from its settings page.
 7. **Tell the mod team:** the `!define` mention changed, and warnings now come from u/predatory-journal-watch.
 
